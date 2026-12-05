@@ -3,6 +3,21 @@
 All notable changes to kat-core are documented here. What changed before it was a library of its own is in
 [KAT's changelog](https://github.com/KaraZajac/KAT/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+
+- **An IQ stream can come from a pipe, a FIFO or a command.** `IqFileSpec::for_stream` describes a raw stream whose
+  format is given (there is no file name to read it from), `IqFileJob::spawn_command` decodes the stdout of a command
+  run through `sh -c` (killed when the job stops), and `IqFileJob::label` names what a job reads.
+
+### Fixed
+
+- **A sample split between two reads is no longer lost.** The IQ job handed each read's bytes to the pipeline as they
+  came. A pipe returns any number of bytes, so a read that ended inside a sample dropped a byte and swapped I and Q for
+  the rest of the stream; `IqAligner` regroups the bytes into whole samples. Files were not affected: they read on a
+  sample boundary.
+
 ## [2.5.1] - 2026-12-26
 
 For KAT Mobile on 32-bit phones; the decoders and the radios are as in 2.5.0.

@@ -6,9 +6,10 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -29,29 +30,76 @@ pub struct IqFileSummary {
     pub cancelled: bool,
 }
 
-/// A file being processed in the background.
+/// A recording file or a live command stream being processed in the background.
 pub struct IqFileJob {
+    /// What is being decoded (format, frequency, rate); the path of an `--iq-cmd` stream is `-`.
     pub spec: IqFileSpec,
+    /// What is being read, for the status line: a file name, or the `--iq-cmd` command string.
+    pub label: String,
     progress: Arc<AtomicU32>,
     bursts: Arc<AtomicU32>,
     cancel: Arc<AtomicBool>,
+    /// The child of an `--iq-cmd` job (`None` for a file); killed on cancel/drop so a piped source
+    /// such as `ssh` does not outlive KAT.
+    child: Mutex<Option<Child>>,
     handle: Option<JoinHandle<Result<IqFileSummary, String>>>,
 }
 
 impl IqFileJob {
-    /// Start processing `spec`; captures go to `events` as `RadioEvent::SignalCaptured`.
+    /// Start processing a recording from its file; captures go to `events` as
+    /// `RadioEvent::SignalCaptured`.
     pub fn spawn(spec: IqFileSpec, events: Sender<RadioEvent>) -> Result<Self, String> {
         let file = std::fs::File::open(&spec.path).map_err(|e| format!("{}: {e}", spec.path.display()))?;
         let total = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let label = spec.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Self::spawn_reader(spec, label, total, file, None, events)
+    }
+
+    /// Start processing the stdout of `command` (run through `sh -c`) as a raw IQ stream of
+    /// `spec.format`. No file is opened; `spec` carries format, frequency and rate (build it with
+    /// [`IqFileSpec::for_stream`]). The child is killed when the job is cancelled or dropped.
+    pub fn spawn_command(spec: IqFileSpec, command: &str, events: Sender<RadioEvent>) -> Result<Self, String> {
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("could not start `{command}`: {e}"))?;
+        let stdout = child.stdout.take().ok_or_else(|| "the command produced no stdout".to_string())?;
+        Self::spawn_reader(spec, command.to_string(), 0, stdout, Some(child), events)
+    }
+
+    /// Shared launcher: start the reader thread over `reader` and build the job. `total` is the
+    /// byte length for the progress bar, or 0 for a stream of unknown length (a FIFO or command).
+    fn spawn_reader<R: Read + Send + 'static>(
+        spec: IqFileSpec,
+        label: String,
+        total: u64,
+        reader: R,
+        child: Option<Child>,
+        events: Sender<RadioEvent>,
+    ) -> Result<Self, String> {
         let progress = Arc::new(AtomicU32::new(0));
         let bursts = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         let (p, b, c, s) = (progress.clone(), bursts.clone(), cancel.clone(), spec.clone());
         let handle = std::thread::Builder::new()
             .name("kat-iq-file".to_string())
-            .spawn(move || run(file, total, &s, &p, &b, &c, &events))
+            .spawn(move || run(reader, total, &s, &p, &b, &c, &events))
             .map_err(|e| e.to_string())?;
-        Ok(Self { spec, progress, bursts, cancel, handle: Some(handle) })
+        Ok(Self { spec, label, progress, bursts, cancel, child: Mutex::new(child), handle: Some(handle) })
+    }
+
+    /// Stop the child of an `--iq-cmd` job and reap it (no-op for a file or an already-exited
+    /// child). Called from both `cancel` and `Drop`; taking the child makes it idempotent.
+    fn kill_child(&self) {
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some(mut c) = guard.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
     }
 
     /// Fraction done (0..=1).
@@ -73,6 +121,7 @@ impl IqFileJob {
 
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
+        self.kill_child();
     }
 
     /// Wait for the thread and return its result.
@@ -88,11 +137,12 @@ impl IqFileJob {
 impl Drop for IqFileJob {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        self.kill_child();
     }
 }
 
-fn run(
-    mut file: std::fs::File,
+fn run<R: Read>(
+    mut reader: R,
     total: u64,
     spec: &IqFileSpec,
     progress: &AtomicU32,
@@ -136,19 +186,31 @@ fn run(
         bursts_found.store(n_bursts, Ordering::Relaxed);
         true
     };
+    // A FIFO or pipe (`kat --iq <fifo>`) returns arbitrary byte counts, so regroup the stream into
+    // whole samples before the pipeline; a regular file reads on sample boundaries and is a no-op.
+    let mut aligner = IqAligner::new(spec.format.bytes_per_sample());
     let mut cancelled = false;
     loop {
         if cancel.load(Ordering::Relaxed) {
             cancelled = true;
             break;
         }
-        let n = file.read(&mut buf).map_err(|e| format!("{}: {e}", spec.path.display()))?;
+        let n = reader.read(&mut buf).map_err(|e| format!("{}: {e}", spec.path.display()))?;
         if n == 0 {
             break;
         }
         done += n as u64;
-        let bs = pipeline.process(&buf[..n], spec.format);
-        if !emit(bs) {
+        let mut stopped = false;
+        aligner.feed(&buf[..n], |samples| {
+            if stopped {
+                return;
+            }
+            let bs = pipeline.process(samples, spec.format);
+            if !emit(bs) {
+                stopped = true;
+            }
+        });
+        if stopped {
             cancelled = true;
             break;
         }

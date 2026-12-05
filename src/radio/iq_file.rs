@@ -24,6 +24,43 @@ pub const MAX_FILE_RATE: u32 = 40_000_000;
 /// Lowest centre frequency a PortaPack `.TXT` is believed for (the file-name hints' range).
 const MIN_SIDECAR_CENTRE: u32 = 24_000_000;
 
+/// Reassembles whole IQ samples from a byte stream read in arbitrary-sized chunks. A regular file
+/// read fills the buffer on a sample boundary, but a pipe or FIFO can return any byte count;
+/// without this, a chunk ending mid-sample would drop a byte and swap I/Q for the rest of the
+/// stream. Shared by KAT's headless `--decode` path and kat-radio's background IQ job.
+pub struct IqAligner {
+    bytes_per_sample: usize,
+    /// Bytes of a sample that straddles a chunk boundary (always shorter than one sample).
+    carry: Vec<u8>,
+}
+
+impl IqAligner {
+    pub fn new(bytes_per_sample: usize) -> Self {
+        Self { bytes_per_sample, carry: Vec::with_capacity(bytes_per_sample) }
+    }
+
+    /// Feed one chunk of raw bytes; calls `on_samples` with spans whose length is a whole multiple
+    /// of `bytes_per_sample`, in order, losing no byte except a trailing partial sample at EOF.
+    pub fn feed(&mut self, mut bytes: &[u8], mut on_samples: impl FnMut(&[u8])) {
+        let bps = self.bytes_per_sample;
+        if !self.carry.is_empty() {
+            let take = (bps - self.carry.len()).min(bytes.len());
+            self.carry.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if self.carry.len() < bps {
+                return; // still an incomplete sample
+            }
+            on_samples(&self.carry);
+            self.carry.clear();
+        }
+        let usable = bytes.len() - (bytes.len() % bps);
+        if usable > 0 {
+            on_samples(&bytes[..usable]);
+        }
+        self.carry.extend_from_slice(&bytes[usable..]);
+    }
+}
+
 /// Frequency / rate hints found in a file name.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct NameHints {
@@ -251,6 +288,18 @@ pub struct IqFileSpec {
     pub location: Option<crate::capture::GpsFix>,
 }
 
+/// Reject a sample rate the pipeline cannot use (shared by [`IqFileSpec::resolve`] and
+/// [`IqFileSpec::for_stream`]).
+fn check_file_rate(sample_rate: u32) -> Result<(), String> {
+    if sample_rate < MIN_FILE_RATE {
+        return Err(format!("Sample rate {sample_rate} S/s is too low (need ≥ 200 kS/s)"));
+    }
+    if sample_rate > MAX_FILE_RATE {
+        return Err(format!("Sample rate {sample_rate} S/s is too high (KAT takes up to 40 MS/s)"));
+    }
+    Ok(())
+}
+
 impl IqFileSpec {
     /// Build a spec: explicit arguments win, then the capture's sidecar text file, then
     /// file-name hints, then the defaults.
@@ -270,12 +319,7 @@ impl IqFileSpec {
             _ => centre,
         };
         let sample_rate = rate.or(side.rate).or(hints.rate).unwrap_or(DEFAULT_FILE_RATE);
-        if sample_rate < MIN_FILE_RATE {
-            return Err(format!("Sample rate {sample_rate} S/s is too low (need ≥ 200 kS/s)"));
-        }
-        if sample_rate > MAX_FILE_RATE {
-            return Err(format!("Sample rate {sample_rate} S/s is too high (KAT takes up to 40 MS/s)"));
-        }
+        check_file_rate(sample_rate)?;
         let location = side.latitude.zip(side.longitude).map(|(lat, lon)| crate::capture::GpsFix {
             latitude: lat,
             longitude: lon,
@@ -285,6 +329,16 @@ impl IqFileSpec {
             source: "sidecar".to_string(),
         });
         Ok(Self { path, format, centre_hz: centre, target_hz: target, sample_rate, location })
+    }
+
+    /// A spec for a raw IQ stream whose format cannot come from a file extension (stdin, a pipe or
+    /// a FIFO): the format is given explicitly, and frequency and rate come from the arguments or
+    /// the defaults (no sidecar, no name hints). The target equals the centre.
+    pub fn for_stream(format: IqFormat, freq: Option<u32>, rate: Option<u32>, default_freq: u32) -> Result<Self, String> {
+        let centre = freq.unwrap_or(default_freq);
+        let sample_rate = rate.unwrap_or(DEFAULT_FILE_RATE);
+        check_file_rate(sample_rate)?;
+        Ok(Self { path: PathBuf::from("-"), format, centre_hz: centre, target_hz: centre, sample_rate, location: None })
     }
 
     /// Seconds of IQ in `bytes` bytes.
@@ -373,6 +427,28 @@ mod tests {
         assert_eq!(parse_rate_arg("250000"), Some(250_000));
         assert_eq!(parse_rate_arg("2e6"), Some(2_000_000));
         assert_eq!(parse_rate_arg("fast"), None);
+    }
+
+    /// The IQ chunk reassembler never loses or misaligns a sample, whatever the read sizes a pipe
+    /// hands back (a regular file always reads on a boundary; a pipe or FIFO does not).
+    #[test]
+    fn iq_aligner_keeps_samples_aligned_across_chunks() {
+        for bps in [2usize, 4, 8] {
+            // 251 bytes: not a multiple of any of the sample sizes, so there is always a tail.
+            let data: Vec<u8> = (0..251u32).map(|b| b as u8).collect();
+            for chunk in [1usize, 2, 3, 5, 7, 64, 251] {
+                let mut aligner = IqAligner::new(bps);
+                let mut seen: Vec<u8> = Vec::new();
+                for part in data.chunks(chunk) {
+                    aligner.feed(part, |s| {
+                        assert_eq!(s.len() % bps, 0, "span not sample-aligned (bps {bps}, chunk {chunk})");
+                        seen.extend_from_slice(s);
+                    });
+                }
+                let whole = data.len() - data.len() % bps;
+                assert_eq!(seen, data[..whole], "bps {bps}, chunk {chunk}");
+            }
+        }
     }
 
     #[test]
