@@ -10,6 +10,12 @@ All notable changes to kat-core are documented here. What changed before it was 
 - **An IQ stream can come from a pipe, a FIFO or a command.** `IqFileSpec::for_stream` describes a raw stream whose
   format is given (there is no file name to read it from), `IqFileJob::spawn_command` decodes the stdout of a command
   run through `sh -c` (killed when the job stops), and `IqFileJob::label` names what a job reads.
+- **An IQ job reading a FIFO or a command goes on after a break in the stream.** A named FIFO is opened non-blocking
+  and kept open when its writer leaves, so the next writer is read on; a command that exits is run again after a
+  second, so a dropped `ssh` reconnects by itself. A file still ends at its end, and stopping the job ends the wait at
+  once.
+- **`IqFileJob::info` tells a program what a running IQ job decodes**: its channel, sample rate and format
+  (`IqStreamInfo`), for a header that has no radio to ask.
 
 ### Fixed
 

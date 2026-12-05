@@ -625,6 +625,7 @@ dependencies = [
  "chrono",
  "dirs",
  "kat-core",
+ "libc",
  "libhackrf",
  "libloading 0.8.9",
  "num-complex",

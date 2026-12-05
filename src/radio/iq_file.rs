@@ -59,6 +59,13 @@ impl IqAligner {
         }
         self.carry.extend_from_slice(&bytes[usable..]);
     }
+
+    /// Drop any carried partial sample. Call at a stream boundary (a writer disconnected from a
+    /// FIFO, or an `--iq-cmd` child exited and was re-run): the leftover bytes belong to the old
+    /// stream, so keeping them would misalign I/Q against the bytes the new source starts with.
+    pub fn reset(&mut self) {
+        self.carry.clear();
+    }
 }
 
 /// Frequency / rate hints found in a file name.
