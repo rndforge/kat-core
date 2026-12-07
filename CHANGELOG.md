@@ -12,7 +12,9 @@ All notable changes to kat-core are documented here. What changed before it was 
   weather sensor, tyre pressure sensor or meter only when rtl_433 decodes the same message from it twice, or a
   device it decoded from two earlier captures in the last 10 minutes; the AM/FM copy of such a burst counts with
   it. What rtl_433 decodes as a remote, keyfob or alarm system device, or as a model the table does not know,
-  never counts. `Capture::rtl433` keeps the outcome, in a saved session too, so a capture is run once.
+  never counts. A capture rtl_433 decodes only sensors from that no rule confirms yet (a sensor's first
+  sightings, or a keyfob a decoder takes for a sensor) is told apart (`Capture::unconfirmed_sensor`).
+  `Capture::rtl433` keeps the outcome, in a saved session too, so a capture is run once.
 
 ## [2.5.1] - 2026-12-26
 
