@@ -3,6 +3,16 @@
 All notable changes to kat-core are documented here. What changed before it was a library of its own is in
 [KAT's changelog](https://github.com/KaraZajac/KAT/blob/main/CHANGELOG.md).
 
+## [Unreleased]
+
+### Changed
+
+- **Kia Denso reads the Kia e-Niro (SG2) key and the button of every Denso key.** The lead it
+  checked held one bit of the fob, which is 0 on the e-Niro's key, so its presses were listed as
+  unknown signals. The serial now has that bit (29 bits: the EV6 recording's `9AC9D77` is
+  `19AC9D77`), and the button byte is shown as `Btn 0x1F` and so on until it is known which button
+  sends which code.
+
 ## [2.5.1] - 2026-12-26
 
 For KAT Mobile on 32-bit phones; the decoders and the radios are as in 2.5.0.
