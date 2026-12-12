@@ -14,7 +14,10 @@ All notable changes to kat-core are documented here. What changed before it was 
   it. What rtl_433 decodes as a remote, keyfob or alarm system device, or as a model the table does not know,
   never counts. A capture rtl_433 decodes only sensors from that no rule confirms yet (a sensor's first
   sightings, or a keyfob a decoder takes for a sensor) is told apart (`Capture::unconfirmed_sensor`).
-  `Capture::rtl433` keeps the outcome, in a saved session too, so a capture is run once.
+  `Capture::rtl433` keeps the outcome, in a saved session too, so a capture is run once. The chain is the
+  decoders, then rtl_433: an unknown signal rtl_433 decodes something from (`Capture::rtl433_found`) is named
+  `rtl_433` by `display_protocol_name` (`RTL433_PROTOCOL`) while its status stays Unknown, and
+  `DeviceClass::label` names the kind of device it is.
 
 ## [2.5.1] - 2026-12-26
 
