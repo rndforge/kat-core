@@ -22,7 +22,8 @@ All notable changes to kat-core are documented here. What changed before it was 
   a model whose decoder also labels noise (`rules::NOISE_PRONE_MODELS`: Interlogix-Security,
   Ambientweather-F007TH, Acurite-986 and others) from a signal weaker than 5 dB (`Capture::snr_db`) is taken
   for a label on noise (`rules::noise_label`): it counts as no sighting and keeps no capture from counting
-  as a sensor.
+  as a sensor. `rules::Confirmations` holds the devices rtl_433 named in two captures 20 s to 10 minutes
+  apart, as a label on noise names a new id each time.
 
 ## [2.5.1] - 2026-12-26
 
