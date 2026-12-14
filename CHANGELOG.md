@@ -18,7 +18,11 @@ All notable changes to kat-core are documented here. What changed before it was 
   decoders, then rtl_433: an unknown signal rtl_433 decodes something from (`Capture::rtl433_found`) is named
   `rtl_433` by `display_protocol_name` (`RTL433_PROTOCOL`) while its status stays Unknown, and
   `DeviceClass::label` names the kind of device it is. `rules::identity` names the device a message comes
-  from, whatever its class, for KAT's `one_per_device`; a message without a real id names none.
+  from, whatever its class, for KAT's `one_per_device`; a message without a real id names none. A message of
+  a model whose decoder also labels noise (`rules::NOISE_PRONE_MODELS`: Interlogix-Security,
+  Ambientweather-F007TH, Acurite-986 and others) from a signal weaker than 5 dB (`Capture::snr_db`) is taken
+  for a label on noise (`rules::noise_label`): it counts as no sighting and keeps no capture from counting
+  as a sensor.
 
 ## [2.5.1] - 2026-12-26
 
