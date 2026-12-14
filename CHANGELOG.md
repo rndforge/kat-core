@@ -23,7 +23,10 @@ All notable changes to kat-core are documented here. What changed before it was 
   Ambientweather-F007TH, Acurite-986 and others) from a signal weaker than 5 dB (`Capture::snr_db`) is taken
   for a label on noise (`rules::noise_label`): it counts as no sighting and keeps no capture from counting
   as a sensor. `rules::Confirmations` holds the devices rtl_433 named in two captures 20 s to 10 minutes
-  apart, as a label on noise names a new id each time.
+  apart, as a label on noise names a new id each time. rtl_433 also gets each capture's pulses inverted
+  (`ook::to_ook_inverted`: pulse and gap swapped), as a weak sensor's signal can reach the AM path that
+  way; the models whose decoders label noise are left out of that pass, and a message decoded both ways
+  does not count as repeated.
 
 ## [2.5.1] - 2026-12-26
 
