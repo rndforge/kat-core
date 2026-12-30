@@ -8,6 +8,7 @@
 //! - [`spectrum`]: an IQ recording's spectrum over time.
 //! - [`protocols`]: every decoder KAT has ([`protocols::ProtocolRegistry`]).
 //! - [`analysis`]: pulse widths, clock and line coding of any signal, decoded or not.
+//! - [`classify`]: what rtl_433 makes of a signal no decoder knows.
 //! - [`radio`]: the receive pipeline for IQ, and the CC1101 presets.
 //! - [`export`], [`keystore`], [`capture`]: KAT's files and data types. [`save`]: one press of a recording as a file.
 
@@ -17,6 +18,7 @@
 pub mod analysis;
 pub mod b64;
 pub mod capture;
+pub mod classify;
 pub mod edit;
 pub mod export;
 #[cfg(feature = "gpu")]
