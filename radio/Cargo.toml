@@ -32,6 +32,12 @@ serialport = { version = "4.10.1", default-features = false }
 # neither links it nor needs it installed (src/soapy).
 libloading = "0.8"
 
+# Non-blocking open of a named FIFO (O_NONBLOCK) for an IQ job reading one (`kat --iq <fifo>`), so the
+# reader keeps the descriptor open and picks up a writer that reconnects instead of ending at the first
+# disconnect. Unix only (FIFOs are a POSIX feature); libc is already in the dependency tree.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 kat-core = { path = "..", features = ["testing"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
